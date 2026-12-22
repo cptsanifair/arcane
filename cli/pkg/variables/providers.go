@@ -32,6 +32,7 @@ type (
 		keyPrefix      string
 		refresh        string
 		envIDs         []string
+		projectPaths   []string
 		inject         bool
 		disabled       bool
 	}
@@ -75,6 +76,7 @@ func bindProviderFlags(command *cobra.Command, opts *providerFlags) {
 	command.Flags().StringVar(&opts.keyPrefix, "key-prefix", "", "Prefix added to every key")
 	command.Flags().StringVar(&opts.refresh, "refresh-interval", "", "Cron expression for refreshing this provider (empty uses the default schedule)")
 	command.Flags().StringArrayVar(&opts.envIDs, "agent", nil, "Agent to scope the provider to, by name or ID (repeatable; pass \"all\" for every agent)")
+	command.Flags().StringArrayVar(&opts.projectPaths, "project", nil, "Project directory to scope the provider to, as shown in the project's path (repeatable; pass \"all\" for every project)")
 	command.Flags().BoolVar(&opts.inject, "inject", false, "Inject the keys into every container's environment")
 	command.Flags().BoolVar(&opts.disabled, "disabled", false, "Keep the provider disabled")
 }
@@ -112,6 +114,7 @@ func providerRequest(cmd *cobra.Command, opts providerFlags) (map[string]any, er
 		{flag: "key-prefix", key: "keyPrefix", value: opts.keyPrefix},
 		{flag: "refresh-interval", key: "refreshInterval", value: opts.refresh},
 		{flag: "inject", key: "injectIntoContainers", value: opts.inject},
+		{flag: "project", key: "projectPaths", value: kit.Ternary(slices.Equal(opts.projectPaths, []string{"all"}), []string{}, opts.projectPaths)},
 		{flag: "disabled", key: "enabled", value: !opts.disabled},
 	}, agentScopeFields(opts.envIDs)...)...)
 	if opts.definitionFile != "" {
@@ -134,6 +137,7 @@ func printProviderMutation(result types.ProviderMutationResponse, message string
 		output.KeyValue("Name", result.Provider.Name)
 		output.KeyValue("Kind", result.Provider.Kind)
 		output.KeyValue("Scope", scopeLabel(result.Provider.AllEnvironments, result.Provider.EnvironmentIDs))
+		output.KeyValue("Projects", cmp.Or(strings.Join(result.Provider.ProjectPaths, ","), "all projects"))
 		output.KeyValue("Keys", strconv.Itoa(result.Provider.LastKeyCount))
 		output.KeyValue("Last Error", result.Provider.LastError)
 	}

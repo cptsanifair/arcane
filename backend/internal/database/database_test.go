@@ -2184,6 +2184,23 @@ func TestMigration00142_ActivityListOrderUpDown(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+func TestMigration00158_ProviderProjectsUpDown(t *testing.T) {
+	ctx := t.Context()
+	rawDB := migratedSQLiteDB(t, 158)
+	rawDB.SetMaxOpenConns(1)
+	_, err := rawDB.ExecContext(ctx, `PRAGMA foreign_keys=ON;
+		INSERT INTO providers (id, created_at, name, kind, definition) VALUES ('p', CURRENT_TIMESTAMP, 'vault', 'http', '{}');
+		INSERT INTO provider_projects (provider_id, path) VALUES ('p', '/projects/a'), ('p', '/projects/b');
+		DELETE FROM providers WHERE id = 'p'`)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, rawDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM provider_projects`).Scan(&count))
+	assert.Zero(t, count, "deleting a provider removes its project scope")
+	require.NoError(t, migrateDatabase(ctx, rawDB, dbProviderSQLite, MigrationOptions{AllowDowngrade: true}, 157))
+	require.NoError(t, rawDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'provider_projects'`).Scan(&count))
+	assert.Zero(t, count)
+}
+
 func TestMigration00141_GitOpsCommitMessageUpDown(t *testing.T) {
 	ctx := t.Context()
 	rawDB := migratedSQLiteDB(t, 141)

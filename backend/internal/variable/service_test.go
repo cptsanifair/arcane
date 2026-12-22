@@ -311,6 +311,35 @@ func TestSyncEnvironment_LocalSkipsInjectionForInterpolationOnlyVariables(t *tes
 	require.Equal(t, projects.EnvMap{"TZ": "UTC"}, injectionVars)
 }
 
+func TestWriteLocalEnvFile_LimitsProjectScopedSecretsToTheirProjects(t *testing.T) {
+	service, _, projectsDir := setupVariableServiceTest(t, &variableTestRemoteProxy{})
+	ctx := t.Context()
+	first, second, other := filepath.Join(projectsDir, "first"), filepath.Join(projectsDir, "second"), filepath.Join(projectsDir, "other")
+
+	require.NoError(t, service.WriteLocalEnvFile(ctx, types.EnvSummary{
+		Variables: service.mergeVariableLayers(ctx, environmentInternal.Environment{ID: "0", Name: "env-0"},
+			[]types.EnvVariable{{Key: "PASSWORD", Value: "shared", InMemory: true}},
+			[]types.EnvVariable{{Key: "PASSWORD", Value: "one", ProjectPaths: []string{first}, InMemory: true}},
+			[]types.EnvVariable{
+				{Key: "PASSWORD", Value: "two", ProjectPaths: []string{second}, NoInject: true, InMemory: true},
+				{Key: "TOKEN", Value: "token", ProjectPaths: []string{second}, InMemory: true},
+			},
+		),
+	}))
+
+	for workdir, want := range map[string]struct{ password, token, injected string }{
+		first:  {password: "one", injected: "one"},
+		second: {password: "two", token: "token"},
+		other:  {password: "shared", injected: "shared"},
+	} {
+		envMap, injectionVars, err := projects.NewEnvLoader(projectsDir, workdir, false).LoadEnvironment(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want.password, envMap["PASSWORD"], workdir)
+		require.Equal(t, want.token, envMap["TOKEN"], workdir)
+		require.Equal(t, want.injected, injectionVars["PASSWORD"], workdir)
+	}
+}
+
 func TestSyncEnvironment_LegacyAgentOmitsBuiltinsAndDefaultFlags(t *testing.T) {
 	var putBodies [][]byte
 	service, db, _ := setupVariableServiceTest(t, &variableTestRemoteProxy{

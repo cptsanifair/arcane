@@ -23,6 +23,7 @@ type (
 		RefreshInterval      string                            `gorm:"column:refresh_interval"`
 		LastError            string                            `gorm:"column:last_error"`
 		Environments         []environmentInternal.Environment `gorm:"many2many:provider_environments;joinForeignKey:ProviderID;joinReferences:EnvironmentID"`
+		Projects             []ProviderProject                 `gorm:"foreignKey:ProviderID"`
 		LastKeys             []string                          `gorm:"column:last_keys;not null;default:'[]';serializer:json"`
 		LastKeyCount         int                               `gorm:"column:last_key_count"`
 		LastSkippedKeyCount  int                               `gorm:"column:last_skipped_key_count"`
@@ -30,6 +31,13 @@ type (
 		InjectIntoContainers bool                              `gorm:"column:inject_into_containers"`
 		Enabled              bool                              `gorm:"column:enabled"`
 	}
+
+	ProviderProject struct {
+		ProviderID string `gorm:"column:provider_id;primaryKey"`
+		Path       string `gorm:"column:path;primaryKey"`
+	}
 )
 
 func (Provider) TableName() string { return "providers" }
+
+func (ProviderProject) TableName() string { return "provider_projects" }

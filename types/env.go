@@ -6,11 +6,13 @@ import (
 
 type (
 	EnvVariable struct {
-		Key      string `json:"key"`
-		Value    string `json:"value"`
-		NoInject bool   `json:"noInject,omitzero"`
-		InMemory bool   `json:"inMemory,omitzero"`
-		Builtin  bool   `json:"builtin,omitzero" required:"false"`
+		Key   string `json:"key"`
+		Value string `json:"value"`
+		// ProjectPaths limits the variable to these project directories; empty means every project.
+		ProjectPaths []string `json:"projectPaths,omitempty" required:"false"`
+		NoInject     bool     `json:"noInject,omitzero"`
+		InMemory     bool     `json:"inMemory,omitzero"`
+		Builtin      bool     `json:"builtin,omitzero" required:"false"`
 	}
 
 	EnvSummary struct {

@@ -156,4 +156,23 @@ func TestProvider_PresetFetchesKeysForScopedEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, layers)
 	require.Empty(t, unavailable)
+
+	scopeUpdate := func(projectPaths ...string) WriteRequest {
+		return WriteRequest{
+			Permissions: providerPerms,
+			Input:       types.ProviderInput{ProjectPaths: projectPaths},
+			Submitted:   map[string]bool{"projectPaths": true},
+		}
+	}
+	_, err = service.Update(ctx, created.ID, scopeUpdate("app"))
+	require.ErrorContains(t, err, "must be absolute")
+	updated, err := service.Update(ctx, created.ID, scopeUpdate("/projects/b", "/projects/a/", "/projects/a"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"/projects/a", "/projects/b"}, updated.ProjectPaths)
+	layers, _, err = service.EffectiveLayers(ctx, "1")
+	require.NoError(t, err)
+	require.Equal(t, updated.ProjectPaths, layers[0][0].ProjectPaths)
+	updated, err = service.Update(ctx, created.ID, scopeUpdate())
+	require.NoError(t, err)
+	require.Empty(t, updated.ProjectPaths)
 }

@@ -1458,6 +1458,7 @@ export type EnvVariable = {
 	inMemory?: boolean;
 	key: string;
 	noInject?: boolean;
+	projectPaths?: string[];
 	value: string;
 };
 export type Environment = {
@@ -4355,6 +4356,7 @@ export type Provider = {
 	name: string;
 	path?: string;
 	presetId?: string;
+	projectPaths: string[];
 	refreshInterval?: string;
 	updatedAt?: string;
 };
@@ -4420,6 +4422,7 @@ export type ProviderInput = {
 	name?: string;
 	path?: string;
 	presetId?: string;
+	projectPaths?: string[];
 	refreshInterval?: string;
 };
 export type ProviderInputBody = {
@@ -4450,6 +4453,7 @@ export type ProviderTestInput = {
 	name?: string;
 	path?: string;
 	presetId?: string;
+	projectPaths?: string[];
 	refreshInterval?: string;
 };
 export type ProviderTestResult = {

@@ -155,7 +155,7 @@ func (l *EnvLoader) LoadEnvironment(ctx context.Context) (envMap, injectionVars 
 
 	// mergeGlobalEnv adds the global variables of projectsDir and in-memory provider secrets to envMap,
 	// and to injectionVars except the arcane:noinject ones.
-	mergeGlobalEnv(ctx, l.projectsDir, envMap, injectionVars)
+	mergeGlobalEnv(ctx, l.projectsDir, l.workdir, envMap, injectionVars)
 
 	// COMPOSE_DISABLE_ENV_FILE skips the project .env entirely, as `docker
 	// compose` does. It is read from the sources merged so far — in practice
@@ -208,10 +208,10 @@ func (l *EnvLoader) mergeComposeEnvFiles(ctx context.Context, envMap, injectionV
 	mergeComposeEnvFiles(ctx, l.workdir, envMap, parse, onMerged)
 }
 
-// mergeGlobalEnv adds the global variables of projectsDir and in-memory runtime variables to envMap,
+// mergeGlobalEnv adds the global variables of projectsDir and the in-memory runtime variables for workdir to envMap,
 // and to injectionVars except the arcane:noinject ones.
-func mergeGlobalEnv(ctx context.Context, projectsDir string, envMap, injectionVars EnvMap) {
-	mergeRuntimeGlobalEnv(ctx, envMap, injectionVars)
+func mergeGlobalEnv(ctx context.Context, projectsDir, workdir string, envMap, injectionVars EnvMap) {
+	mergeRuntimeGlobalEnv(ctx, workdir, envMap, injectionVars)
 	if strings.TrimSpace(projectsDir) == "" {
 		return
 	}
@@ -885,7 +885,7 @@ func ParseComposeEnvOptions(ctx context.Context, workdir string, env EnvMap) (Co
 
 func ComposeFileEnvSelection(ctx context.Context, projectsDir, dir string) ([]string, error) {
 	envMap := make(EnvMap)
-	mergeRuntimeGlobalEnv(ctx, envMap, nil)
+	mergeRuntimeGlobalEnv(ctx, dir, envMap, nil)
 	if strings.TrimSpace(projectsDir) != "" {
 		globalEnvPath := filepath.Join(projectsDir, GlobalEnvFileName)
 		key := strings.Join([]string{globalEnvPath, "compose-file-selection", strconv.FormatUint(kit.Fingerprint(envMap), 16)}, "\x00")

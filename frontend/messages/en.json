@@ -5663,5 +5663,10 @@
   "risk_score_alert": "Risk Score Alert",
   "risk_score_alert_description": "Notify when the risk score reaches its threshold after a scheduled vulnerability scan",
   "risk_score_threshold": "Risk Score Threshold",
-  "risk_score_threshold_description": "Alert when the risk score is at or above this value after a scheduled scan. It alerts again only after the score has dropped below it. Set 0 to turn off."
+  "risk_score_threshold_description": "Alert when the risk score is at or above this value after a scheduled scan. It alerts again only after the score has dropped below it. Set 0 to turn off.",
+  "project_scope": "Project scope",
+  "specific_projects": "Specific projects",
+  "specific_projects_description": "Only the projects you select receive these values. Select a project again after you rename or move it.",
+  "select_at_least_one_project": "Select at least one project",
+  "limited_to_count_projects": "Projects: {count}"
 }

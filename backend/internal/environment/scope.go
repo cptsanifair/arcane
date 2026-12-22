@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	kit "kit.getarcane.app"
 
@@ -49,7 +50,7 @@ func ContainsID(environments []Environment, envID string) bool {
 
 func (t ScopeTable[T]) List(ctx context.Context, db *database.DB, order string) ([]T, error) {
 	var records []T
-	if err := db.WithContext(ctx).Preload("Environments").Order(order).Find(&records).Error; err != nil {
+	if err := db.WithContext(ctx).Preload(clause.Associations).Order(order).Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("failed to list %s: %w", t.Table, err)
 	}
 	return records, nil
@@ -57,7 +58,7 @@ func (t ScopeTable[T]) List(ctx context.Context, db *database.DB, order string) 
 
 func (t ScopeTable[T]) Load(ctx context.Context, db *database.DB, id string, notFoundErr error) (T, error) {
 	var record T
-	err := db.WithContext(ctx).Preload("Environments").First(&record, "id = ?", id).Error
+	err := db.WithContext(ctx).Preload(clause.Associations).First(&record, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record, notFoundErr
 	}

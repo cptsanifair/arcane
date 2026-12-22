@@ -10,11 +10,13 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	kit "kit.getarcane.app"
 	"kit.getarcane.app/cache"
@@ -170,6 +172,10 @@ func (s *Service) Create(ctx context.Context, req WriteRequest) (types.Provider,
 	if err != nil {
 		return types.Provider{}, err
 	}
+	projectPaths, err := normalizeProjectPaths(req.Input.ProjectPaths)
+	if err != nil {
+		return types.Provider{}, err
+	}
 	definition, credentials, err := encodeConfig(config)
 	if err != nil {
 		return types.Provider{}, err
@@ -191,11 +197,14 @@ func (s *Service) Create(ctx context.Context, req WriteRequest) (types.Provider,
 		Enabled:              !req.Submitted["enabled"] || req.Input.Enabled,
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if createErr := tx.Omit("Environments").Create(&record).Error; createErr != nil {
+		if createErr := tx.Omit(clause.Associations).Create(&record).Error; createErr != nil {
 			if database.IsDuplicateKeyError(tx, createErr) {
 				return ErrProviderConflict
 			}
 			return fmt.Errorf("failed to create provider: %w", createErr)
+		}
+		if projectsErr := replaceProjects(tx, record.ID, projectPaths); projectsErr != nil {
+			return projectsErr
 		}
 		return providerScope.Replace(tx, record.ID, envIDs)
 	})
@@ -254,6 +263,10 @@ func (s *Service) Update(ctx context.Context, id string, req WriteRequest) (type
 	if err != nil {
 		return types.Provider{}, err
 	}
+	projectPaths, err := normalizeProjectPaths(kit.Ternary(req.Submitted["projectPaths"], req.Input.ProjectPaths, projectPathsOf(record)))
+	if err != nil {
+		return types.Provider{}, err
+	}
 	definition, credentials, err := encodeConfig(config)
 	if err != nil {
 		return types.Provider{}, err
@@ -273,6 +286,7 @@ func (s *Service) Update(ctx context.Context, id string, req WriteRequest) (type
 		RefreshInterval:      refreshInterval,
 		LastError:            record.LastError,
 		Environments:         record.Environments,
+		Projects:             record.Projects,
 		LastKeys:             kit.Ternary(record.LastKeys != nil, record.LastKeys, []string{}),
 		LastKeyCount:         record.LastKeyCount,
 		LastSkippedKeyCount:  record.LastSkippedKeyCount,
@@ -281,7 +295,7 @@ func (s *Service) Update(ctx context.Context, id string, req WriteRequest) (type
 		Enabled:              kit.Ternary(req.Submitted["enabled"], req.Input.Enabled, record.Enabled),
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&Provider{}).Where("id = ?", id).Select("*").Omit("Environments").Updates(&updated)
+		result := tx.Model(&Provider{}).Where("id = ?", id).Select("*").Omit(clause.Associations).Updates(&updated)
 		if result.Error != nil {
 			if database.IsDuplicateKeyError(tx, result.Error) {
 				return ErrProviderConflict
@@ -290,6 +304,9 @@ func (s *Service) Update(ctx context.Context, id string, req WriteRequest) (type
 		}
 		if result.RowsAffected == 0 {
 			return ErrProviderNotFound
+		}
+		if projectsErr := replaceProjects(tx, id, projectPaths); projectsErr != nil {
+			return projectsErr
 		}
 		return providerScope.Replace(tx, id, envIDs)
 	})
@@ -408,7 +425,8 @@ func (s *Service) testBase(ctx context.Context, id string) (providerConfig, erro
 	return configOf(record)
 }
 
-// EffectiveLayers returns the provider values for envID and the names of providers whose values could not be loaded.
+// EffectiveLayers returns the provider values for envID, from the widest scope to the narrowest,
+// and the names of providers whose values could not be loaded.
 func (s *Service) EffectiveLayers(ctx context.Context, envID string) ([][]types.EnvVariable, []string, error) {
 	var records []Provider
 	if err := s.db.WithContext(ctx).Select("id", "name").
@@ -418,10 +436,10 @@ func (s *Service) EffectiveLayers(ctx context.Context, envID string) ([][]types.
 		return nil, nil, fmt.Errorf("failed to load providers: %w", err)
 	}
 
-	var global, scoped [][]types.EnvVariable
+	var global, scoped, projectScoped [][]types.EnvVariable
 	var unavailable []string
 	for _, record := range records {
-		entries, allEnvironments, err := s.scopedEntries(ctx, record.ID, envID)
+		entries, current, err := s.scopedEntries(ctx, record.ID, envID)
 		if err != nil {
 			slog.WarnContext(ctx, "Skipping provider without values", "providerId", record.ID, "error", err)
 			unavailable = append(unavailable, record.Name)
@@ -430,13 +448,16 @@ func (s *Service) EffectiveLayers(ctx context.Context, envID string) ([][]types.
 		if entries == nil {
 			continue
 		}
-		if allEnvironments {
+		switch {
+		case len(current.Projects) > 0:
+			projectScoped = append(projectScoped, entries)
+		case current.AllEnvironments:
 			global = append(global, entries)
-		} else {
+		default:
 			scoped = append(scoped, entries)
 		}
 	}
-	return append(global, scoped...), unavailable, nil
+	return slices.Concat(global, scoped, projectScoped), unavailable, nil
 }
 
 func (s *Service) refetch(ctx context.Context, id string, invalidate bool) (types.Provider, error) {
@@ -465,43 +486,46 @@ func (s *Service) refetch(ctx context.Context, id string, invalidate bool) (type
 	return item, nil
 }
 
-func (s *Service) scopedEntries(ctx context.Context, id, envID string) ([]types.EnvVariable, bool, error) {
+func (s *Service) scopedEntries(ctx context.Context, id, envID string) ([]types.EnvVariable, Provider, error) {
 	unlock, err := s.fetchLocks.LockContext(ctx, id)
 	if err != nil {
-		return nil, false, err
+		return nil, Provider{}, err
 	}
 	defer unlock()
 
 	var current Provider
 	err = s.db.WithContext(ctx).
+		Preload("Projects").
 		Where("enabled = ? AND (all_environments = ? OR id IN (?))", true, true, s.db.Table(providerScope.Table).Select(providerScope.OwnerColumn).Where("environment_id = ?", envID)).
 		First(&current, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, nil
+		return nil, Provider{}, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to load provider: %w", err)
+		return nil, Provider{}, fmt.Errorf("failed to load provider: %w", err)
 	}
 	entries, ok, _ := s.entries.Get(current.ID)
 	if failErr, failed, _ := s.failures.Get(current.ID); !ok && failed {
-		return nil, false, failErr
+		return nil, Provider{}, failErr
 	}
 	if !ok {
 		if entries, err = s.fetch(context.WithoutCancel(ctx), current); err != nil {
-			return nil, false, err
+			return nil, Provider{}, err
 		}
 	}
 
+	projectPaths := projectPathsOf(current)
 	result := make([]types.EnvVariable, 0, len(entries))
 	for _, entry := range entries {
 		result = append(result, types.EnvVariable{
-			Key:      entry.Key,
-			Value:    entry.Value,
-			NoInject: !current.InjectIntoContainers,
-			InMemory: true,
+			Key:          entry.Key,
+			Value:        entry.Value,
+			ProjectPaths: projectPaths,
+			NoInject:     !current.InjectIntoContainers,
+			InMemory:     true,
 		})
 	}
-	return result, current.AllEnvironments, nil
+	return result, current, nil
 }
 
 func (s *Service) fetch(ctx context.Context, record Provider) ([]types.EnvVariable, error) {
@@ -704,6 +728,43 @@ func encodeConfig(config providerConfig) (string, string, error) {
 	return string(definition), encrypted, nil
 }
 
+func normalizeProjectPaths(projectPaths []string) ([]string, error) {
+	normalized := make([]string, 0, len(projectPaths))
+	for _, projectPath := range kit.TrimNonEmpty(projectPaths) {
+		if !path.IsAbs(projectPath) {
+			return nil, common.Classify(common.ErrValidation, &types.FieldError{Field: "projectPaths", Err: fmt.Errorf("project path %q must be absolute", projectPath)})
+		}
+		normalized = append(normalized, path.Clean(projectPath))
+	}
+	return kit.Unique(normalized), nil
+}
+
+func projectPathsOf(record Provider) []string {
+	var projectPaths []string
+	for _, project := range record.Projects {
+		projectPaths = append(projectPaths, project.Path)
+	}
+	slices.Sort(projectPaths)
+	return projectPaths
+}
+
+func replaceProjects(tx *gorm.DB, id string, projectPaths []string) error {
+	if err := tx.Where("provider_id = ?", id).Delete(&ProviderProject{}).Error; err != nil {
+		return fmt.Errorf("failed to clear provider projects: %w", err)
+	}
+	if len(projectPaths) == 0 {
+		return nil
+	}
+	rows := make([]ProviderProject, 0, len(projectPaths))
+	for _, projectPath := range projectPaths {
+		rows = append(rows, ProviderProject{ProviderID: id, Path: projectPath})
+	}
+	if err := tx.Create(&rows).Error; err != nil {
+		return fmt.Errorf("failed to set provider projects: %w", err)
+	}
+	return nil
+}
+
 func authorizeContainerKind(kind string, permissions *authz.PermissionSet) error {
 	if kind == providers.KindContainer && !permissions.Allows(authz.PermContainersCreate, "0") {
 		return ErrContainerKindDenied
@@ -784,6 +845,7 @@ func toDTO(record Provider, presets []types.ProviderPreset) (types.Provider, err
 		KeyPrefix:            record.KeyPrefix,
 		RefreshInterval:      record.RefreshInterval,
 		EnvironmentIDs:       environmentInternal.IDs(record.Environments),
+		ProjectPaths:         projectPathsOf(record),
 		LastError:            record.LastError,
 		LastKeys:             record.LastKeys,
 		LastKeyCount:         record.LastKeyCount,

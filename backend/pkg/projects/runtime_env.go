@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"hash/maphash"
+	"iter"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ type (
 		builtins     EnvMap // Public interpolation values, not provider secrets.
 		values       EnvMap
 		noInjectKeys map[string]bool
+		scoped       []types.EnvVariable // Only for the projects in ProjectPaths; wins over values.
 		retired      map[uint64][]retiredSecret
 		retiredOrder []uint64
 		updatedAt    time.Time
@@ -52,6 +55,7 @@ func SetRuntimeGlobalEnv(vars []types.EnvVariable, unavailable []string) {
 	builtins := make(EnvMap)
 	values := make(EnvMap, len(vars))
 	noInjectKeys := make(map[string]bool)
+	var scoped []types.EnvVariable
 	for _, entry := range vars {
 		key := strings.TrimSpace(entry.Key)
 		if key == "" {
@@ -59,6 +63,10 @@ func SetRuntimeGlobalEnv(vars []types.EnvVariable, unavailable []string) {
 		}
 		if entry.Builtin {
 			builtins[key] = entry.Value
+			continue
+		}
+		if len(entry.ProjectPaths) > 0 {
+			scoped = append(scoped, entry)
 			continue
 		}
 		values[key] = entry.Value
@@ -71,12 +79,15 @@ func SetRuntimeGlobalEnv(vars []types.EnvVariable, unavailable []string) {
 	defer runtimeGlobalEnv.mu.Unlock()
 	// Periodic re-syncs resend the same set; leaving the generation alone keeps cached compose projects valid.
 	if runtimeGlobalEnv.generation > 0 && maps.Equal(runtimeGlobalEnv.builtins, builtins) && maps.Equal(runtimeGlobalEnv.values, values) &&
-		maps.Equal(runtimeGlobalEnv.noInjectKeys, noInjectKeys) && slices.Equal(runtimeGlobalEnv.unavailable, unavailable) {
+		maps.Equal(runtimeGlobalEnv.noInjectKeys, noInjectKeys) && slices.EqualFunc(runtimeGlobalEnv.scoped, scoped, sameScopedVariable) && slices.Equal(runtimeGlobalEnv.unavailable, unavailable) {
 		return
 	}
 	current := slices.Collect(maps.Values(values))
+	for _, entry := range scoped {
+		current = append(current, entry.Value)
+	}
 	slices.Sort(current)
-	for _, old := range runtimeGlobalEnv.values {
+	for _, old := range runtimeGlobalEnv.secrets() {
 		if _, found := slices.BinarySearch(current, old); len(old) >= minSecretMatch && !found {
 			runtimeGlobalEnv.retire(old)
 		}
@@ -84,9 +95,29 @@ func SetRuntimeGlobalEnv(vars []types.EnvVariable, unavailable []string) {
 	runtimeGlobalEnv.builtins = builtins
 	runtimeGlobalEnv.values = values
 	runtimeGlobalEnv.noInjectKeys = noInjectKeys
+	runtimeGlobalEnv.scoped = scoped
 	runtimeGlobalEnv.unavailable = unavailable
 	runtimeGlobalEnv.updatedAt = time.Now()
 	runtimeGlobalEnv.generation++
+}
+
+func sameScopedVariable(a, b types.EnvVariable) bool {
+	return a.Key == b.Key && a.Value == b.Value && a.NoInject == b.NoInject && slices.Equal(a.ProjectPaths, b.ProjectPaths)
+}
+
+func (state *runtimeGlobalEnvState) secrets() iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for key, value := range state.values {
+			if !yield(key, value) {
+				return
+			}
+		}
+		for _, entry := range state.scoped {
+			if !yield(entry.Key, entry.Value) {
+				return
+			}
+		}
+	}
 }
 
 // Keep only fingerprints of recent secrets so running containers stay marked after rotation.
@@ -113,7 +144,8 @@ func (state *runtimeGlobalEnvState) retire(value string) {
 	state.retiredOrder = append(state.retiredOrder, prefix)
 }
 
-func mergeRuntimeGlobalEnv(ctx context.Context, envMap, injectionVars EnvMap) {
+// mergeRuntimeGlobalEnv leaves out variables scoped to projects other than the one in workdir.
+func mergeRuntimeGlobalEnv(ctx context.Context, workdir string, envMap, injectionVars EnvMap) {
 	if commit := kit.As(ctx.Value(GitCommitKey{}), ""); commit != "" {
 		envMap["ARCANE_GIT_COMMIT"] = commit
 	}
@@ -126,6 +158,20 @@ func mergeRuntimeGlobalEnv(ctx context.Context, envMap, injectionVars EnvMap) {
 		envMap[key] = value
 		if injectionVars != nil && !runtimeGlobalEnv.noInjectKeys[key] {
 			injectionVars[key] = value
+		}
+	}
+	projectPath := filepath.Clean(workdir)
+	for _, entry := range runtimeGlobalEnv.scoped {
+		if !slices.Contains(entry.ProjectPaths, projectPath) {
+			continue
+		}
+		envMap[entry.Key] = entry.Value
+		switch {
+		case injectionVars == nil:
+		case entry.NoInject:
+			delete(injectionVars, entry.Key)
+		default:
+			injectionVars[entry.Key] = entry.Value
 		}
 	}
 }
@@ -153,12 +199,9 @@ func RuntimeGlobalEnvKeys(env []string) []string {
 
 // runtimeGlobalEnvCarries needs the caller to hold the read lock.
 func runtimeGlobalEnvCarries(key, value string) bool {
-	if _, injected := runtimeGlobalEnv.values[key]; injected {
-		return true
-	}
 	// Short values such as "true" only match by key.
-	for _, secret := range runtimeGlobalEnv.values {
-		if len(secret) >= minSecretMatch && strings.Contains(value, secret) {
+	for name, secret := range runtimeGlobalEnv.secrets() {
+		if name == key || len(secret) >= minSecretMatch && strings.Contains(value, secret) {
 			return true
 		}
 	}

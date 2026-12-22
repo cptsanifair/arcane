@@ -20,6 +20,7 @@
 	import SwitchWithLabel from '#lib/components/form/labeled-switch.svelte';
 	import SelectWithLabel from '#lib/components/form/select-with-label.svelte';
 	import EnvironmentScopeSelect from '#lib/components/sheets/environment-scope-select.svelte';
+	import ProjectScopeSelect from '#lib/components/sheets/project-scope-select.svelte';
 	import SheetFooterActions from '#lib/components/sheets/sheet-footer-actions.svelte';
 	import * as m from '#lib/paraglide/messages.js';
 	import { providerPresetsQuery } from '#lib/query/providers.js';
@@ -69,11 +70,16 @@
 			enabled: z.boolean(),
 			injectIntoContainers: z.boolean(),
 			scope: z.enum(['all', 'specific']),
-			environmentIds: z.array(z.string())
+			environmentIds: z.array(z.string()),
+			projectScope: z.enum(['all', 'specific']),
+			projectPaths: z.array(z.string())
 		})
 		.superRefine((data, ctx) => {
 			if (data.scope === 'specific' && data.environmentIds.length === 0) {
 				ctx.addIssue({ code: 'custom', path: ['environmentIds'], message: m.select_at_least_one_environment() });
+			}
+			if (data.projectScope === 'specific' && data.projectPaths.length === 0) {
+				ctx.addIssue({ code: 'custom', path: ['projectPaths'], message: m.select_at_least_one_project() });
 			}
 
 			const definition = activeDefinition;
@@ -119,7 +125,9 @@
 				providerToEdit && !providerToEdit.allEnvironments && providerToEdit.environmentIds.length > 0
 					? 'specific'
 					: 'all',
-			environmentIds: [...(providerToEdit?.environmentIds ?? [])]
+			environmentIds: [...(providerToEdit?.environmentIds ?? [])],
+			projectScope: providerToEdit?.projectPaths.length ? 'specific' : 'all',
+			projectPaths: [...(providerToEdit?.projectPaths ?? [])]
 		}))
 	);
 	const formInputs = form.inputs;
@@ -160,6 +168,14 @@
 		if (preset) return preset.definition;
 		return providerToEdit?.presetId === choice ? providerToEdit.definition : null;
 	});
+
+	const scopedEnvironments = $derived(
+		environments.filter(
+			(environment) =>
+				environment.enabled &&
+				(formInputs.scope.value === 'all' || formInputs.environmentIds.value.includes(environment.id))
+		)
+	);
 
 	function inputChanged(key: string): boolean {
 		return (formInputs.inputs.value[key] ?? '').trim() !== (providerToEdit?.inputs?.[key] ?? '');
@@ -280,7 +296,8 @@
 			injectIntoContainers: data.injectIntoContainers,
 			enabled: data.enabled,
 			allEnvironments,
-			environmentIds: allEnvironments ? [] : data.environmentIds
+			environmentIds: allEnvironments ? [] : data.environmentIds,
+			projectPaths: data.projectScope === 'all' ? [] : data.projectPaths
 		} satisfies ProviderInput;
 	}
 
@@ -464,6 +481,13 @@
 				bind:scope={formInputs.scope.value}
 				bind:selected={formInputs.environmentIds.value}
 				bind:error={formInputs.environmentIds.error}
+			/>
+
+			<ProjectScopeSelect
+				environments={scopedEnvironments}
+				bind:scope={formInputs.projectScope.value}
+				bind:selected={formInputs.projectPaths.value}
+				bind:error={formInputs.projectPaths.error}
 			/>
 		</div>
 

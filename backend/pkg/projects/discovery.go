@@ -324,7 +324,7 @@ func ResolveDirectoryIdentity(path string) (string, error) {
 // ComposeEnvRequiresDirectorySync reports whether the sync's env references files a single-file sync never saves.
 func ComposeEnvRequiresDirectorySync(ctx context.Context, check DirectorySyncCheck) bool {
 	envMap := make(EnvMap)
-	mergeGlobalEnv(ctx, check.GlobalEnvDirectory, envMap, nil)
+	mergeGlobalEnv(ctx, check.GlobalEnvDirectory, "", envMap, nil)
 	if check.EnvContent != nil {
 		parsed, err := ParseProjectEnvContent(*check.EnvContent, envMap)
 		if err != nil {

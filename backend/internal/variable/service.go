@@ -360,11 +360,12 @@ func explicitVariables(ctx context.Context, variables []GlobalVariable, envID st
 			value = decrypted
 		}
 		layer = append(layer, types.EnvVariable{ //exhaustruct:enforce
-			Key:      variable.Key,
-			Value:    value,
-			NoInject: !variable.InjectIntoContainers,
-			InMemory: variable.IsSecret,
-			Builtin:  false,
+			Key:          variable.Key,
+			Value:        value,
+			ProjectPaths: nil,
+			NoInject:     !variable.InjectIntoContainers,
+			InMemory:     variable.IsSecret,
+			Builtin:      false,
 		})
 	}
 	return layer
@@ -373,11 +374,18 @@ func explicitVariables(ctx context.Context, variables []GlobalVariable, envID st
 func (s *VariableService) mergeVariableLayers(ctx context.Context, env environmentInternal.Environment, layers ...[]types.EnvVariable) []types.EnvVariable {
 	const name, ip = "ARCANE_AGENT_NAME", "ARCANE_AGENT_IP"
 	var keys []string
+	var projectScoped []types.EnvVariable
 	values := map[string]types.EnvVariable{
 		name: {Key: name, Value: env.Name, NoInject: true, InMemory: true, Builtin: true},
 	}
 	for _, layer := range layers {
 		for _, entry := range layer {
+			// Project-scoped entries stay separate so they never hide a value from the other projects.
+			if len(entry.ProjectPaths) > 0 {
+				projectScoped = append(projectScoped, entry)
+				continue
+			}
+			projectScoped = slices.DeleteFunc(projectScoped, func(scoped types.EnvVariable) bool { return scoped.Key == entry.Key })
 			if _, exists := values[entry.Key]; !exists {
 				keys = append(keys, entry.Key)
 			}
@@ -413,7 +421,7 @@ func (s *VariableService) mergeVariableLayers(ctx context.Context, env environme
 			merged = append(merged, entry)
 		}
 	}
-	return merged
+	return append(merged, projectScoped...)
 }
 
 func (s *VariableService) GetProvider(ctx context.Context, id string) (types.Provider, error) {
@@ -601,8 +609,18 @@ func (s *VariableService) applyVariables(ctx context.Context, envID string, load
 	}
 
 	// Older agents reject unknown fields on the entire variable payload.
-	if tunnel, ok := s.tunnels.Active(envID).Get(); !ok || !slices.Contains(tunnel.Capabilities, agent.TunnelCapabilityBuiltinVariables) {
+	var capabilities []string
+	if tunnel, ok := s.tunnels.Active(envID).Get(); ok {
+		capabilities = tunnel.Capabilities
+	}
+	if !slices.Contains(capabilities, agent.TunnelCapabilityBuiltinVariables) {
 		summary.Variables = slices.DeleteFunc(summary.Variables, func(v types.EnvVariable) bool { return v.Builtin })
+	}
+	projectScoped := func(v types.EnvVariable) bool { return len(v.ProjectPaths) > 0 }
+	if !slices.Contains(capabilities, agent.TunnelCapabilityProjectVariables) && slices.ContainsFunc(summary.Variables, projectScoped) {
+		// Such an agent would give the values to every project, so it refuses deploys until it is updated.
+		summary.Variables = slices.DeleteFunc(summary.Variables, projectScoped)
+		summary.Unavailable = append(summary.Unavailable, "project-scoped providers need a newer agent")
 	}
 	body, err := json.Marshal(summary)
 	if err != nil {

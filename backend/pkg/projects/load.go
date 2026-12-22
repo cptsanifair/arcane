@@ -214,7 +214,7 @@ func LoadComposeProjectFromContent(ctx context.Context, opts types.ComposeConten
 
 	envMap := allowedProcessEnv()
 	injectionVars := make(EnvMap)
-	mergeGlobalEnv(ctx, opts.ProjectsDirectory, envMap, injectionVars)
+	mergeGlobalEnv(ctx, opts.ProjectsDirectory, workingDir, envMap, injectionVars)
 	if parseComposeBool(envMap, consts.ComposeDisableDefaultEnvFile) {
 		slog.DebugContext(ctx, "COMPOSE_DISABLE_ENV_FILE set; skipping env content", "workdir", workingDir)
 	} else if strings.TrimSpace(opts.EnvContent) != "" {

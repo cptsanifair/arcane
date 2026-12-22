@@ -60,6 +60,12 @@
 		return provider.definition.name || provider.presetId || m.custom_definition();
 	}
 
+	function providerScopeLabel(provider: Provider): string {
+		const label = scopeLabel(provider.allEnvironments, provider.environmentIds, envNameById);
+		if (provider.projectPaths.length === 0) return label;
+		return `${label} · ${m.limited_to_count_projects({ count: provider.projectPaths.length })}`;
+	}
+
 	const filteredProviders = $derived.by(() => {
 		const query = (requestOptions.search ?? '').trim().toLowerCase();
 		let list = [...providers];
@@ -136,7 +142,14 @@
 {/snippet}
 
 {#snippet ScopeCell({ item }: { item: Provider })}
-	<EnvironmentScopeCell allEnvironments={item.allEnvironments} environmentIds={item.environmentIds} {envNameById} />
+	<div class="flex flex-wrap items-center gap-1">
+		<EnvironmentScopeCell allEnvironments={item.allEnvironments} environmentIds={item.environmentIds} {envNameById} />
+		{#if item.projectPaths.length > 0}
+			<Badge variant="gray" size="sm" title={item.projectPaths.join('\n')}>
+				{m.limited_to_count_projects({ count: item.projectPaths.length })}
+			</Badge>
+		{/if}
+	</div>
 {/snippet}
 
 {#snippet KeysCell({ item }: { item: Provider })}
@@ -191,7 +204,7 @@
 			},
 			{
 				label: m.common_scope(),
-				getValue: (item: Provider) => scopeLabel(item.allEnvironments, item.environmentIds, envNameById),
+				getValue: (item: Provider) => providerScopeLabel(item),
 				icon: GlobeIcon,
 				iconVariant: 'gray' as const,
 				show: mobileFieldVisibility['scope'] ?? true

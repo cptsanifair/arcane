@@ -85,6 +85,7 @@ type (
 		RefreshInterval      string             `json:"refreshInterval,omitempty" doc:"Cron schedule of this provider; empty uses the default schedule"`
 		LastError            string             `json:"lastError,omitempty" readOnly:"true"`
 		EnvironmentIDs       []string           `json:"environmentIds"`
+		ProjectPaths         []string           `json:"projectPaths" doc:"Project directories that receive the values; empty means every project"`
 		LastKeys             []string           `json:"lastKeys" readOnly:"true" doc:"Key names yielded by the last successful fetch"`
 		Definition           ProviderDefinition `json:"definition" readOnly:"true"`
 		LastKeyCount         int                `json:"lastKeyCount" readOnly:"true"`
@@ -104,6 +105,7 @@ type (
 		KeyPrefix            string            `json:"keyPrefix" required:"false" doc:"Prefix prepended to every yielded key"`
 		RefreshInterval      string            `json:"refreshInterval" required:"false" doc:"Cron schedule of this provider; empty uses the default schedule"`
 		EnvironmentIDs       []string          `json:"environmentIds" required:"false"`
+		ProjectPaths         []string          `json:"projectPaths" required:"false" doc:"Absolute project directories that receive the values; empty means every project"`
 		AllEnvironments      bool              `json:"allEnvironments" required:"false"`
 		InjectIntoContainers bool              `json:"injectIntoContainers" required:"false"`
 		Enabled              bool              `json:"enabled" required:"false" doc:"Defaults to true on create"`

@@ -33,6 +33,7 @@ const (
 	TunnelCapabilityScopedWebSockets     = "scoped-websockets-v1"
 	TunnelCapabilityContainerExec        = "container-exec-v1"
 	TunnelCapabilityDestinationTypes     = "backup-destination-types-v1"
+	TunnelCapabilityProjectVariables     = "project-variables-v1"
 	tunnelCapabilityMuxWindowPrefix      = "mux-window-mib:"
 	tunnelCapabilityReadinessLease       = "readiness-lease-v1"
 
